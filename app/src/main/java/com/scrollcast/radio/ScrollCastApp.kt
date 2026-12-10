@@ -7,6 +7,8 @@ import com.scrollcast.radio.data.FavoritesStore
 import com.scrollcast.radio.data.FeedRepository
 import com.scrollcast.radio.data.RegionDetector
 import com.scrollcast.radio.data.SettingsStore
+import com.scrollcast.radio.data.providers.FmDxProvider
+import com.scrollcast.radio.data.providers.KiwiSdrProvider
 import com.scrollcast.radio.data.providers.LautFmProvider
 import com.scrollcast.radio.data.providers.Providers
 import com.scrollcast.radio.data.providers.RadioBrowserClient
@@ -39,7 +41,8 @@ class AppGraph(context: Context) {
         explicitNulls = false
     }
 
-    private val http = OkHttpClient.Builder()
+    /** Shared HTTP client; the player also opens receivers' WebSockets with it. */
+    val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .addInterceptor { chain ->
@@ -57,6 +60,8 @@ class AppGraph(context: Context) {
             SomaFmProvider(http, json),
             RadioParadiseProvider(),
             LautFmProvider(http, json),
+            KiwiSdrProvider(http, json),
+            FmDxProvider(http, json),
         ),
         user = userSources::providers,
     )

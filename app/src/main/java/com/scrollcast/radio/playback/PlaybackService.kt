@@ -23,6 +23,7 @@ import com.scrollcast.radio.appGraph
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
@@ -36,6 +37,7 @@ class PlaybackService : MediaSessionService() {
     private val graph: AppGraph get() = appGraph
     private var session: MediaSession? = null
     private var loadJob: Job? = null
+    private var releaseJob: Job? = null
     private var consecutiveErrors = 0
     private val clicked = mutableSetOf<String>()
 
@@ -47,7 +49,9 @@ class PlaybackService : MediaSessionService() {
             .setConnectTimeoutMs(10_000)
             .setReadTimeoutMs(15_000)
         val player = ExoPlayer.Builder(this, AudioOnly.RenderersFactory(this))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)))
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(RoutingDataSource.Factory(DefaultDataSource.Factory(this, http), graph.http)),
+            )
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -132,8 +136,28 @@ class PlaybackService : MediaSessionService() {
         ensureAhead(player)
     }
 
+    /**
+     * A live receiver (KiwiSDR, FM-DX) has only a few listener slots, and the player keeps its
+     * connection open while paused. Give the slot back after a short pause; play reconnects.
+     */
+    private fun releasePausedReceiver(player: Player) {
+        releaseJob?.cancel()
+        val item = player.currentMediaItem ?: return
+        val url = item.localConfiguration?.uri?.toString() ?: return
+        if (player.playWhenReady || !SocketStreams.isSocketStream(url) || player.playbackState == Player.STATE_IDLE) return
+        releaseJob = scope.launch {
+            delay(RELEASE_RECEIVER_AFTER_MS)
+            if (!player.playWhenReady && player.currentMediaItem == item) player.stop()
+        }
+    }
+
     private inner class PlayerEvents(private val player: Player) : Player.Listener {
-        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = ensureAhead(player)
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            ensureAhead(player)
+            releasePausedReceiver(player)
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = releasePausedReceiver(player)
 
         override fun onTimelineChanged(timeline: Timeline, reason: Int) = ensureAhead(player)
 
@@ -171,5 +195,6 @@ class PlaybackService : MediaSessionService() {
     private companion object {
         const val PREFETCH_AHEAD = 5
         const val MAX_AUTO_SKIPS = 5
+        const val RELEASE_RECEIVER_AFTER_MS = 30_000L
     }
 }

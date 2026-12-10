@@ -34,7 +34,7 @@
     <audio id="audio" controls preload="none" aria-label="Station stream"></audio>
   </div>
   <a class="btn secondary" id="stream" href="#" hidden>Open stream in another player</a>
-  <p class="small">Stations come from Radio Browser, SomaFM, Radio Paradise, laut.fm and lists listeners share.</p>
+  <p class="small">Stations come from Radio Browser, SomaFM, Radio Paradise, laut.fm, KiwiSDR and FM-DX receivers, and lists listeners share.</p>
 </main>
 <script>
 (function () {
@@ -49,9 +49,10 @@
   var isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
   // Stations from other providers have ids like "somafm:groovesalad"; stations from someone's
   // own source ("user-…") aren't in any directory, so their link carries the name and stream.
+  // Live receivers (KiwiSDR, FM-DX) carry their name and web page, as browsers can't play them here.
   var provider = isUuid ? "radiobrowser"
     : /^user-[0-9a-f]{8}:[0-9a-f]{12}$/.test(id) && isWeb(sharedStream) ? "user"
-    : (id.match(/^(somafm|radioparadise|lautfm):[A-Za-z0-9._-]{1,100}$/) || [])[1];
+    : (id.match(/^(somafm|radioparadise|lautfm|kiwisdr|fmdx):[A-Za-z0-9._-]{1,100}$/) || [])[1];
   var localId = id.substring(id.indexOf(":") + 1);
   var isSource = isWeb(source);
   var nameEl = document.getElementById("name");
@@ -116,7 +117,15 @@
     "kfat": ["KFAT on Radio Paradise", "kfat-128"]
   };
 
+  function receiver(place) {
+    return function () {
+      return Promise.resolve(isWeb(sharedStream) &&
+        { name: sharedName, place: place, tags: [], stream: sharedStream, webPage: true });
+    };
+  }
+
   // Each returns { name, place, tags, stream }, or nothing when the station doesn't exist.
+  // webPage: stream is the receiver's own web page, not something to play here.
   var LOADERS = {
     radiobrowser: function () { return fromRadioBrowser(0); },
     user: function () {
@@ -138,7 +147,9 @@
       return getJson("https://api.laut.fm/station/" + encodeURIComponent(localId)).then(function (s) {
         return s && { name: s.display_name || s.name, place: "laut.fm", tags: s.genres || [], stream: s.stream_url };
       });
-    }
+    },
+    kiwisdr: receiver("KiwiSDR shortwave receiver"),
+    fmdx: receiver("FM-DX tuner")
   };
 
   LOADERS[provider]().then(function (s) {
@@ -152,6 +163,10 @@
     var link = document.getElementById("stream");
     link.href = stream;
     link.hidden = false;
+    if (s.webPage) {
+      link.textContent = "Listen on the receiver's web page";
+      return;
+    }
     // Browsers block plain-http audio on an https page, so only embed secure streams.
     if (stream.indexOf("https://") === 0) {
       document.getElementById("audio").src = stream;

@@ -12,7 +12,9 @@ import java.net.URLEncoder
  *    carry the name and stream (`&n=…&u=…`) and play from those;
  *  - source link: `<base>/s/?source=<list url>&n=<name>` (or `scrollcast://source?url=…`), which
  *    offers to add one of the user's own sources on another phone;
- *  - direct link: the station's own stream URL, playable in any player.
+ *    Live receivers (KiwiSDR, FM-DX) carry their name and web page the same way, for the web page
+ *    to offer, since browsers can't play their streams directly;
+ *  - direct link: the station's own stream URL, playable in any player, or a receiver's web page.
  */
 object ShareLinks {
     private val UUID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -36,8 +38,8 @@ object ShareLinks {
 
     fun appLink(baseUrl: String, station: Station): String {
         val base = "${baseUrl.trimEnd('/')}/s/?id=${station.uuid}"
-        return if (USER_ID_PATTERN.matches(station.uuid)) {
-            "$base&n=${encode(station.displayName)}&u=${encode(station.streamUrl)}"
+        return if (USER_ID_PATTERN.matches(station.uuid) || station.providerId in RECEIVERS) {
+            "$base&n=${encode(station.displayName)}&u=${encode(webUrl(station))}"
         } else {
             base
         }
@@ -46,7 +48,13 @@ object ShareLinks {
     fun appShareText(baseUrl: String, station: Station): String =
         "Listen to ${station.displayName} on Scroll Cast Radio: ${appLink(baseUrl, station)}"
 
-    fun directShareText(station: Station): String = "${station.displayName}: ${station.streamUrl}"
+    fun directShareText(station: Station): String = "${station.displayName}: ${webUrl(station)}"
+
+    /** Providers of live receivers, whose streams only the app can open. */
+    private val RECEIVERS = setOf("kiwisdr", "fmdx")
+
+    /** The stream, or for a receiver (whose stream only the app can open) its web page. */
+    private fun webUrl(station: Station): String = station.streamUrl.takeIf(::isWebLink) ?: station.url
 
     fun sourceLink(baseUrl: String, url: String, name: String): String =
         "${baseUrl.trimEnd('/')}/s/?source=${encode(url)}&n=${encode(name)}"

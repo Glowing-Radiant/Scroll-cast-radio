@@ -3,6 +3,10 @@
 Each version's section is shown in the app's update screen, so write it for listeners.
 
 ## 0.5.1
+- Two new kinds of station: live radio receivers that people share online. Turn them on in Settings under "Stations from".
+  - KiwiSDR: shortwave receivers around the world, each on the frequency its owner picked.
+  - FM-DX: FM tuners around the world. You hear whatever each one is tuned to right now.
+- Receivers have only a few listener places, so a busy one is skipped, and a paused one is let go after half a minute. Press play to reconnect.
 - Identify song: find out what's playing with Shazam. Use the music note button on any station, or the Identify song action with your screen reader. The station keeps playing while Shazam listens.
 - Shazam listens through the microphone, so play through the phone's speaker, not headphones. Without Shazam, the Google app's song search is used if your phone has it; otherwise the app offers to get Shazam.
 

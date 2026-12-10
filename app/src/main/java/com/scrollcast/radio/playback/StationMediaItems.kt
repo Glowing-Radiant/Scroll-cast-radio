@@ -22,7 +22,7 @@ fun Station.toMediaItem(queue: QueueMode = QueueMode.Feed): MediaItem {
     return MediaItem.Builder()
         .setMediaId(if (queue == QueueMode.Favorites) FAVORITES_PREFIX + uuid else uuid)
         .setUri(streamUrl)
-        .setMimeType(if (hls == 1) MimeTypes.APPLICATION_M3U8 else null)
+        .setMimeType(if (hls == 1) MimeTypes.APPLICATION_M3U8 else SocketStreams.mimeType(streamUrl))
         .setMediaMetadata(metadata)
         .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(Uri.parse(streamUrl)).build())
         .build()
