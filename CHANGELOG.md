@@ -2,7 +2,7 @@
 
 Each version's section is shown in the app's update screen, so write it for listeners.
 
-## 0.5.1
+## 0.6.0
 - Two new kinds of station: live radio receivers that people share online. Turn them on in Settings under "Stations from".
   - KiwiSDR: shortwave receivers around the world, each on the frequency its owner picked.
   - FM-DX: FM tuners around the world. You hear whatever each one is tuned to right now.
