@@ -141,6 +141,15 @@ fun StationPager(vm: FeedViewModel, state: PlayerUiState) {
     val sources by vm.feedSources.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var shareTarget by remember { mutableStateOf<Station?>(null) }
+    var identifyPrompt by remember { mutableStateOf<IdentifyPrompt?>(null) }
+    val identify = { anyway: Boolean ->
+        if (!anyway && SongId.playsToHeadphones(context)) {
+            identifyPrompt = IdentifyPrompt.Headphones
+        } else {
+            vm.ensurePlaying()
+            if (!SongId.open(context)) identifyPrompt = IdentifyPrompt.NoApp
+        }
+    }
     val pagerState = rememberPagerState(initialPage = state.currentIndex) { state.stations.size }
 
     LaunchedEffect(pagerState) {
@@ -186,7 +195,35 @@ fun StationPager(vm: FeedViewModel, state: PlayerUiState) {
             onShare = { shareTarget = station },
             onShareApp = { shareText(context, vm.appShareText(station)) },
             onShareDirect = { shareText(context, vm.directShareText(station)) },
+            onIdentify = { identify(false) },
         )
+    }
+
+    when (identifyPrompt) {
+        IdentifyPrompt.Headphones -> AlertDialog(
+            onDismissRequest = { identifyPrompt = null },
+            title = { Text("Identify song") },
+            text = {
+                Text(
+                    "Song recognition apps listen through the microphone, so they can't hear " +
+                        "headphones. Play through the phone's speaker, then try again.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { identifyPrompt = null; identify(true) }) { Text("Try anyway") }
+            },
+            dismissButton = { TextButton(onClick = { identifyPrompt = null }) { Text("Cancel") } },
+        )
+        IdentifyPrompt.NoApp -> AlertDialog(
+            onDismissRequest = { identifyPrompt = null },
+            title = { Text("Identify song") },
+            text = { Text("To find out what's playing, install Shazam. It's free.") },
+            confirmButton = {
+                TextButton(onClick = { identifyPrompt = null; SongId.getShazam(context) }) { Text("Get Shazam") }
+            },
+            dismissButton = { TextButton(onClick = { identifyPrompt = null }) { Text("Cancel") } },
+        )
+        null -> {}
     }
 
     shareTarget?.let { station ->
@@ -198,6 +235,8 @@ fun StationPager(vm: FeedViewModel, state: PlayerUiState) {
         )
     }
 }
+
+private enum class IdentifyPrompt { Headphones, NoApp }
 
 enum class PlayStatus(val spoken: String) {
     Playing("Playing"), Paused("Paused"), Loading("Loading"), Failed("Not responding")
@@ -217,6 +256,7 @@ private fun StationPage(
     onShare: () -> Unit,
     onShareApp: () -> Unit,
     onShareDirect: () -> Unit,
+    onIdentify: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Column(
@@ -245,6 +285,7 @@ private fun StationPage(
                         },
                         CustomAccessibilityAction("Share app link") { onShareApp(); true },
                         CustomAccessibilityAction("Share stream link") { onShareDirect(); true },
+                        CustomAccessibilityAction("Identify song") { onIdentify(); true },
                     )
                 },
             verticalArrangement = Arrangement.Center,
@@ -300,6 +341,9 @@ private fun StationPage(
             }
             IconButton(onClick = onShare, modifier = Modifier.size(64.dp)) {
                 Icon(Icons.Filled.Share, contentDescription = "Share", modifier = Modifier.size(32.dp))
+            }
+            IconButton(onClick = onIdentify, modifier = Modifier.size(64.dp)) {
+                Icon(MusicNoteIcon, contentDescription = "Identify song", modifier = Modifier.size(32.dp))
             }
         }
     }

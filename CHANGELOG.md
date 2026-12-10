@@ -2,6 +2,10 @@
 
 Each version's section is shown in the app's update screen, so write it for listeners.
 
+## 0.5.1
+- Identify song: find out what's playing with Shazam. Use the music note button on any station, or the Identify song action with your screen reader. The station keeps playing while Shazam listens.
+- Shazam listens through the microphone, so play through the phone's speaker, not headphones. Without Shazam, the Google app's song search is used if your phone has it; otherwise the app offers to get Shazam.
+
 ## 0.5.0
 - New station sources besides Radio Browser: SomaFM, Radio Paradise and laut.fm. Turn them on in Settings under "Stations from".
 - Turn on more than one source to mix their stations into one feed. Your region, language and genre choices still apply.

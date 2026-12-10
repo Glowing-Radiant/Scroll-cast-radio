@@ -270,6 +270,11 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         if (c.isPlaying) c.pause() else c.resume()
     }
 
+    /** Starts the current station if it's paused, e.g. so a song recognizer has something to hear. */
+    fun ensurePlaying() = withController { c ->
+        if (!c.isPlaying) c.resume()
+    }
+
     fun retry() = graph.feed.requestMore()
 
     /** Puts [station] right after the current one and starts it (favorites, shared links). */

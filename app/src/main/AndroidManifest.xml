@@ -10,6 +10,17 @@
     <!-- In-app updates from GitHub Releases. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- "Identify song" hands off to a song recognizer (Shazam, or the Google app's song search). -->
+    <queries>
+        <package android:name="com.shazam.android" />
+        <intent>
+            <action android:name="com.shazam.android.intent.actions.START_TAGGING" />
+        </intent>
+        <intent>
+            <action android:name="com.google.android.googlequicksearchbox.MUSIC_SEARCH" />
+        </intent>
+    </queries>
+
     <application
         android:name=".ScrollCastApp"
         android:allowBackup="true"
