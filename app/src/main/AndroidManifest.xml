@@ -51,7 +51,7 @@
                 <data android:scheme="scrollcast" android:host="source" />
             </intent-filter>
 
-            <!-- https://<pages site>/s/?id=<station id> or ?source=<list> -->
+            <!-- https://<share site>/s/?id=<station id> or ?source=<list> -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

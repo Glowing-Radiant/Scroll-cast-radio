@@ -6,7 +6,7 @@ plugins {
   alias(libs.plugins.kotlin.serialization)
 }
 
-// The GitHub Pages site that serves docs/. Shared app links point at <base>/s/?id=<uuid>.
+// The site that serves the share page. Shared app links point at <base>/s/?id=<station id>.
 val shareBaseUrl = providers.gradleProperty("scrollcast.shareBaseUrl")
     .getOrElse("https://example.github.io/scroll-cast-radio")
     .trimEnd('/')

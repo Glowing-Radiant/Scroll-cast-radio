@@ -17,7 +17,7 @@ station, like reels. It's minimal by design and fully usable with TalkBack.
   station list, a single stream, or a GitHub repository, which you browse a folder at a time to
   pick a playlist. The last download is kept, so a source still plays when its host is down.
   Dev builds add example buttons (iptv-org TV, junguler radio playlists); release builds don't.
-  Each source has a Share button: `<pages site>/s/?source=<list url>&n=<name>` (or
+  Each source has a Share button: `<share site>/s/?source=<list url>&n=<name>` (or
   `scrollcast://source?url=…`) asks before adding that list on another phone. Stations from a
   source share as `?id=user-…&n=<name>&u=<stream>`, so they play without the list.
 - **Video streams** (TV channels, HLS or DASH with video) play their sound only. Video starts
@@ -34,7 +34,7 @@ station, like reels. It's minimal by design and fully usable with TalkBack.
 - **Tabs**: Feed and Favorites. Favorites is a feed of its own: swipe (or use headset and
   lock-screen buttons) through your favorite stations. Going back to Feed resumes where you were.
 - **Share** in two modes:
-  - *App link*: `<pages site>/s/?id=<station id>` opens the station in the app, or shows it in
+  - *App link*: `<share site>/s/?id=<station id>` opens the station in the app, or shows it in
     the browser when the app isn't installed. `scrollcast://station/<station id>` also works.
     Radio Browser ids are uuids; other sources use `<source>:<id>`, e.g. `somafm:groovesalad`.
   - *Stream link*: the station's direct stream URL.
@@ -58,8 +58,12 @@ station, like reels. It's minimal by design and fully usable with TalkBack.
 ./gradlew assembleDebug
 ```
 App links point at `scrollcast.shareBaseUrl` in `gradle.properties`
-(https://glowing-radiant.github.io/Scroll-cast-radio). That site is the `docs/` folder, published
-with GitHub Pages from branch `main`, folder `/docs`.
+(https://wondrellabs.com/scroll-cast-radio). The app's web page and its share page
+(`scroll-cast-radio/s/`) live in the Wondrel Labs site repo,
+[Glowing-Radiant/wondrellabs](https://github.com/Glowing-Radiant/wondrellabs), deployed with
+Cloudflare Pages. The `docs/` folder here is still published with GitHub Pages only to redirect
+the old glowing-radiant.github.io/Scroll-cast-radio links, including share links made by
+versions up to 0.6.0.
 
 ## Mood
 "Tell us your mood" at the top of the feed takes any keyword, e.g. `hindi`, `romantic`,
@@ -75,7 +79,8 @@ Each source is a `StationProvider` in `data/providers/`. To add one:
    to download whole can extend `ListedProvider`, which filters on the phone.
 2. Give its stations ids of the form `<provider id>:<its own id>`, so favorites, share links and
    the player can route back to it.
-3. Add it to `providers` in `ScrollCastApp.kt`, and to `docs/s/index.html` for share links.
+3. Add it to `providers` in `ScrollCastApp.kt`, and to `scroll-cast-radio/s/index.html` in the
+   Wondrel Labs site repo for share links.
 
 The catalog (Settings lists) and the feed mixer work over whichever sources are turned on.
 
