@@ -46,6 +46,9 @@ jobs:
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$BUILD_TOOLS/apksigner" verify --print-certs "$APK"
           echo "APK=$APK" >> "$GITHUB_ENV"
+          # Same APK under a fixed name, so the website can link to
+          # releases/latest/download/ScrollCastRadio.apk and never go stale.
+          cp "$APK" ScrollCastRadio.apk
 
       - name: Publish GitHub Release
         env:
@@ -60,7 +63,7 @@ jobs:
             echo "::error::CHANGELOG.md has no '## $VERSION' section"; exit 1
           fi
           cat notes.md
-          gh release create "$GITHUB_REF_NAME" "$APK" \
+          gh release create "$GITHUB_REF_NAME" "$APK" ScrollCastRadio.apk \
             --title "Scroll Cast Radio $GITHUB_REF_NAME" \
             --notes-file notes.md
 
