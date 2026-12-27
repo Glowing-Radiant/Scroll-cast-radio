@@ -48,7 +48,8 @@ station, like reels. It's minimal by design and fully usable with TalkBack.
   which sends the device one station at a time, so swiping, headset and lock-screen buttons keep
   working, and the volume keys control the device. If the device disappears, playback pauses
   instead of moving to the phone's speaker. Cast devices whose announcements get lost on the
-  Wi-Fi are looked for in two other ways.
+  Wi-Fi are looked for in two other ways, and at the addresses they had before. Stations the device can't play itself (HLS, live
+  receivers, or anything it refuses) are played by the phone, which sends it the sound.
 
 ## Accessibility
 - One-finger swipe up/down changes station. Each station fills the whole screen, so TalkBack
@@ -118,8 +119,9 @@ The catalog (Settings lists) and the feed mixer work over whichever sources are 
 - `playback/PlaybackService.kt`: Media3 session and ExoPlayer; keeps the feed topped up
 - `cast/`: device discovery (`CastDevices`), the player used while casting (`RemotePlayer`), the
   search for Cast devices that Play services misses (`CastFinder`), the two kinds of device behind `RemoteOutput` (`GoogleCastOutput`, `DlnaOutput`), and `StreamRelay`,
-  a small HTTP server that passes on streams a device can't open itself (live receivers, and https
-  on DLNA). It serves only the current station, at a random address, while a device needs it.
+  a small HTTP server that passes on streams a device can't open itself (https on DLNA) or can't
+  play, which `DecodedStream` turns into plain WAV with a second player on the phone. It serves
+  only the current station, at a random address, while a device needs it.
 - `ui/`: Compose screens (feed, favorites, settings, update dialog) and `FeedViewModel`
 - `update/`: GitHub Releases update check and installer
 - `docs/`: GitHub Pages site with the "open in app" redirect page

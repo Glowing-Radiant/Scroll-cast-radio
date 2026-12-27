@@ -40,6 +40,9 @@ object SocketStreams {
 
     fun isSocketStream(url: String): Boolean = kind(url) != null
 
+    /** Whether [url] is a KiwiSDR receiver, whose sound arrives at a very low rate. */
+    fun isKiwiSdr(url: String): Boolean = kind(url) == KIWISDR
+
     /** What the player should expect: KiwiSDR audio arrives as WAV, FM-DX as MP3. */
     fun mimeType(url: String): String? = when (kind(url)) {
         KIWISDR -> MimeTypes.AUDIO_WAV

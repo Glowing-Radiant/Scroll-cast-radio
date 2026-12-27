@@ -9,6 +9,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import java.io.IOException
 import java.net.DatagramSocket
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -19,7 +20,8 @@ import java.util.concurrent.Future
 
 /**
  * Passes a station on to a cast device from the phone, for streams the device can't open itself:
- * live receivers (which speak their own protocols) and, on DLNA devices, https.
+ * live receivers (which speak their own protocols) and, on DLNA devices, https. Streams it can't
+ * play either are decoded on the way.
  *
  * A tiny HTTP server that only ever serves the current station, at an unguessable address, and
  * only listens while a station needs it.
@@ -27,10 +29,12 @@ import java.util.concurrent.Future
 class StreamRelay(
     /** Opens a station's stream; throws [IOException] if it can't. */
     private val open: (url: String) -> DataSource,
+    /** Opens a station's stream as WAV; throws [IOException] if it can't. */
+    private val openDecoded: (RemoteStream) -> DataSource = { throw IOException("Can't decode") },
     /** Called as the first listener arrives and the last one leaves, to keep the phone awake. */
     private val onActive: (Boolean) -> Unit = {},
 ) {
-    private class Served(val path: String, val url: String, val mimeType: String, val address: String)
+    private class Served(val path: String, val mimeType: String, val address: String, val open: () -> DataSource)
 
     private val threads = Executors.newCachedThreadPool { Thread(it, "stream-relay").apply { isDaemon = true } }
     private val clients = ConcurrentHashMap<Socket, Future<*>>()
@@ -39,15 +43,19 @@ class StreamRelay(
     private var server: ServerSocket? = null
     @Volatile private var served: Served? = null
 
-    /** Starts serving [stream] and returns the address [device] can fetch it from. Blocks briefly. */
-    fun serve(stream: RemoteStream, device: InetAddress): String {
+    /**
+     * Starts serving [stream], as [WAV] if [decoded], and returns the address [device] can fetch
+     * it from. Blocks briefly.
+     */
+    fun serve(stream: RemoteStream, device: InetAddress, decoded: Boolean = false): String {
         val host = addressFacing(device).hostAddress
+        val mimeType = if (decoded) WAV else stream.mimeType
         return synchronized(lock) {
             dropClients()
             val port = (server ?: ServerSocket(0).also { server = it; accept(it) }).localPort
-            val path = "/${UUID.randomUUID()}${extension(stream.mimeType)}"
+            val path = "/${UUID.randomUUID()}${extension(mimeType)}"
             val address = "http://$host:$port$path"
-            served = Served(path, stream.url, stream.mimeType, address)
+            served = Served(path, mimeType, address) { if (decoded) openDecoded(stream) else open(stream.url) }
             address
         }
     }
@@ -113,7 +121,7 @@ class StreamRelay(
         setActive(true)
         var source: DataSource? = null
         try {
-            source = try { open(station.url) } catch (_: IOException) { return head("502 Bad Gateway") }
+            source = try { station.open() } catch (_: IOException) { return head("502 Bad Gateway") }
             head("200 OK", station.mimeType)
             val buffer = ByteArray(16 * 1024)
             while (served === station) {
@@ -135,6 +143,7 @@ class StreamRelay(
 
     companion object {
         private const val REQUEST_TIMEOUT_MS = 10_000
+        const val WAV = "audio/wav"
 
         /** A relay that keeps the phone and its Wi-Fi awake while a device is listening. */
         fun create(context: Context, sources: DataSource.Factory): StreamRelay {
@@ -144,17 +153,18 @@ class StreamRelay(
             @Suppress("DEPRECATION") // Its replacement only works with the screen on.
             val wifi = app.getSystemService(WifiManager::class.java)
                 .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "ScrollCast:relay").apply { setReferenceCounted(false) }
-            val open = { url: String ->
-                val source = sources.createDataSource()
+            fun DataSource.opened(url: String) = apply {
                 try {
-                    source.open(DataSpec(Uri.parse(url)))
+                    open(DataSpec(Uri.parse(url)))
                 } catch (e: IOException) {
-                    runCatching { source.close() }
+                    runCatching { close() }
                     throw e
                 }
-                source
             }
-            return StreamRelay(open) { active ->
+            return StreamRelay(
+                open = { url -> sources.createDataSource().opened(url) },
+                openDecoded = { stream -> DecodedStream(app, sources, stream).opened(stream.url) },
+            ) { active ->
                 if (active) {
                     @Suppress("WakelockTimeout") // Radio has no end; released when the device stops listening.
                     wake.acquire()
@@ -166,9 +176,14 @@ class StreamRelay(
             }
         }
 
-        /** The phone's own address on the network [device] is on. Sends nothing. */
-        fun addressFacing(device: InetAddress): InetAddress =
-            DatagramSocket().use { it.connect(device, 9); it.localAddress }
+        /** The phone's own IPv4 address on the network [device] is on. Sends nothing. */
+        fun addressFacing(device: InetAddress): InetAddress {
+            // A device known by its IPv6 address can still use the other kind, which fits in a URL.
+            if (device !is Inet4Address) {
+                localNetworks().flatMap { it.inetAddresses.toList() }.firstOrNull { it is Inet4Address }?.let { return it }
+            }
+            return DatagramSocket().use { it.connect(device, 9); it.localAddress }
+        }
 
         /** Some devices go by the file name. */
         private fun extension(mimeType: String): String = when (mimeType) {
@@ -176,7 +191,7 @@ class StreamRelay(
             "audio/aac" -> ".aac"
             "audio/ogg" -> ".ogg"
             "audio/flac" -> ".flac"
-            "audio/wav" -> ".wav"
+            WAV -> ".wav"
             else -> ""
         }
     }

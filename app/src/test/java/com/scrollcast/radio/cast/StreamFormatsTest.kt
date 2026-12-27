@@ -23,9 +23,16 @@ class StreamFormatsTest {
         fun dlna(url: String) = StreamFormats.dlnaNeedsRelay(RemoteStream(url, type(url), "x"))
         assertFalse(dlna("http://h/a.mp3"))
         assertTrue(dlna("https://h/a.mp3"))
-        assertTrue(dlna("fmdx://h/"))
-        assertFalse(dlna("https://h/a.m3u8"))
-        assertTrue(StreamFormats.castNeedsRelay("kiwisdr://h/"))
-        assertFalse(StreamFormats.castNeedsRelay("https://h/a.mp3"))
+    }
+
+    @Test
+    fun playlistsAndReceiversAreDecodedOnThePhone() {
+        fun decoded(url: String, codec: String = "") = StreamFormats.needsDecoding(RemoteStream(url, type(url, codec), "x"))
+        assertTrue(decoded("https://h/a.m3u8", "AAC"))
+        assertTrue(decoded("https://h/a.mpd"))
+        assertFalse(decoded("https://h/a.mp3"))
+        assertFalse(decoded("https://h/a", "AAC+"))
+        assertTrue(decoded("kiwisdr://h:8073/"))
+        assertTrue(decoded("fmdxs://h/"))
     }
 }

@@ -71,11 +71,17 @@ object StreamFormats {
     /** HLS and DASH are lists of further addresses, so they can't be passed on as one stream. */
     private fun isManifest(mimeType: String) = mimeType == HLS || mimeType == DASH
 
-    /** Google Cast devices fetch everything themselves except receivers' WebSocket streams. */
-    fun castNeedsRelay(url: String): Boolean = SocketStreams.isSocketStream(url)
+    /**
+     * HLS and DASH go to the device already decoded. Many TVs and speakers can't play them, or
+     * refuse stations whose servers don't allow web pages. And a Google Cast device that is told
+     * to move on while it is still opening one can stop responding for minutes.
+     *
+     * So do live receivers, which devices can't connect to; see [DecodedStream] for what else
+     * they need.
+     */
+    fun needsDecoding(stream: RemoteStream): Boolean =
+        isManifest(stream.mimeType) || SocketStreams.isSocketStream(stream.url)
 
-    /** Many DLNA devices can't open https either. */
-    fun dlnaNeedsRelay(stream: RemoteStream): Boolean =
-        SocketStreams.isSocketStream(stream.url) ||
-            (stream.url.startsWith("https://", ignoreCase = true) && !isManifest(stream.mimeType))
+    /** Many DLNA devices can't open https, but play such a station when the phone passes it on. */
+    fun dlnaNeedsRelay(stream: RemoteStream): Boolean = stream.url.startsWith("https://", ignoreCase = true)
 }

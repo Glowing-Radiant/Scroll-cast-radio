@@ -2,6 +2,14 @@
 
 Each version's section is shown in the app's update screen, so write it for listeners.
 
+## 0.7.1
+- Casting no longer skips many stations that play fine on the phone. When a TV or speaker can't play a station itself, your phone now plays it and sends it the sound. This covers many Indian stations, TV channels and stations from your own lists.
+- Moving quickly past stations while casting no longer makes the TV stop responding.
+- KiwiSDR and FM-DX receivers can be cast without stopping right after they start. They begin with a few seconds of silence.
+- The app remembers where it found your Google Cast devices, and also asks there when searching the Wi-Fi brings nothing.
+- Changing stations quickly, for example with a headset button, could make the app jump back and forth between two stations without playing either. Fixed.
+- The lock screen and headset controls no longer show the previous station's name when the new station has no picture.
+
 ## 0.7.0
 - Cast to other devices: play stations on a TV or speaker that uses the same Wi-Fi. Use the cast button on any station, or the Cast to a device action with your screen reader.
 - Works with Google Cast devices (Chromecast, Google TV, Nest speakers) and with DLNA devices, which include many smart TVs and network speakers.

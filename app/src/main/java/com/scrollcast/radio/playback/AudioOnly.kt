@@ -67,7 +67,7 @@ internal class AudioOnly(private val player: ExoPlayer) : AnalyticsListener, Pla
     }
 
     /** The app never shows video, so the only video renderer is one that throws frames away. */
-    class RenderersFactory(context: Context) : DefaultRenderersFactory(context) {
+    open class RenderersFactory(context: Context) : DefaultRenderersFactory(context) {
         override fun buildVideoRenderers(
             context: Context,
             extensionRendererMode: Int,

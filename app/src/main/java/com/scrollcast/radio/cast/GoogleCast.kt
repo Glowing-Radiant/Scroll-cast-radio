@@ -22,6 +22,7 @@ import com.google.android.gms.cast.framework.media.CastMediaOptions
 import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import com.google.android.gms.common.images.WebImage
 import java.util.concurrent.Executors
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -210,7 +211,7 @@ internal class GoogleCastOutput(
                 MediaStatus.PLAYER_STATE_BUFFERING, MediaStatus.PLAYER_STATE_LOADING -> listener?.onBuffering()
                 MediaStatus.PLAYER_STATE_PAUSED -> listener?.onPausedRemotely()
                 MediaStatus.PLAYER_STATE_IDLE -> when (s.idleReason) {
-                    MediaStatus.IDLE_REASON_ERROR -> fail()
+                    MediaStatus.IDLE_REASON_ERROR -> refused()
                     MediaStatus.IDLE_REASON_FINISHED -> { current = null; listener?.onEnded() }
                     MediaStatus.IDLE_REASON_CANCELED -> listener?.onPausedRemotely()
                 }
@@ -236,19 +237,31 @@ internal class GoogleCastOutput(
         listener?.onFailed("The device couldn't play this station.")
     }
 
+    /** The device can't play it. The phone may do better, so have it decode the station once. */
+    private fun refused() {
+        val stream = last
+        if (stream == null || decoding) fail() else start(stream, decode = true)
+    }
+
     private var last: RemoteStream? = null
+    private var decoding = false
 
     override fun load(stream: RemoteStream) {
         last = stream
+        start(stream, decode = StreamFormats.needsDecoding(stream))
+    }
+
+    private fun start(stream: RemoteStream, decode: Boolean) {
+        decoding = decode
         loading?.cancel()
         startLimit?.cancel()
         current = null
         loading = scope.launch {
             val url = runCatching {
                 stopRelay()
-                val device = session.castDevice?.inetAddress
-                if (StreamFormats.castNeedsRelay(stream.url) && device != null) {
-                    withContext(Dispatchers.IO) { relay.serve(stream, device) }.also { relayed = it }
+                if (decode) {
+                    val device = session.castDevice?.inetAddress ?: throw IOException("No address")
+                    withContext(Dispatchers.IO) { relay.serve(stream, device, decoded = true) }.also { relayed = it }
                 } else {
                     stream.url
                 }
@@ -256,7 +269,7 @@ internal class GoogleCastOutput(
                 if (e is CancellationException) throw e
                 return@launch fail()
             }
-            send(stream, url)
+            send(if (decode) stream.copy(mimeType = StreamRelay.WAV) else stream, url)
         }
     }
 
@@ -290,24 +303,34 @@ internal class GoogleCastOutput(
         media.load(MediaLoadRequestData.Builder().setMediaInfo(info).setAutoplay(true).build())
             .setResultCallback { result ->
                 val code = result.status.statusCode
-                if (current == url && !result.status.isSuccess && code != CastStatusCodes.REPLACED) fail()
+                if (current == url && !result.status.isSuccess && code != CastStatusCodes.REPLACED) refused()
             }
         startLimit = scope.launch {
-            delay(START_TIMEOUT_MS)
+            delay(if (decoding) START_TIMEOUT_MS else DIRECT_TIMEOUT_MS)
             if (current != url) return@launch
             client?.stop()
-            fail()
+            refused()
         }
     }
 
     override fun play() {
         // Stopped at the TV: there's nothing left to resume, so start the station again.
-        if (client?.mediaStatus?.playerState == MediaStatus.PLAYER_STATE_PAUSED) client?.play() else last?.let(::load)
+        // A relayed one too: it is live, and the phone stopped sending it.
+        val resumable = relayed == null && client?.mediaStatus?.playerState == MediaStatus.PLAYER_STATE_PAUSED
+        if (resumable) client?.play() else last?.let(::load)
     }
 
     override fun pause() {
         startLimit?.cancel()
-        if (current == null) loading?.cancel() else client?.pause()
+        when {
+            current == null -> loading?.cancel()
+            relayed == null -> client?.pause()
+            else -> {
+                current = null
+                client?.stop()
+                stopRelay()
+            }
+        }
     }
 
     override fun stop() {
@@ -336,5 +359,7 @@ internal class GoogleCastOutput(
     private companion object {
         /** The same as for DLNA. */
         const val START_TIMEOUT_MS = 20_000L
+        /** Most stations start within 5 seconds; after this the phone tries. */
+        const val DIRECT_TIMEOUT_MS = 12_000L
     }
 }

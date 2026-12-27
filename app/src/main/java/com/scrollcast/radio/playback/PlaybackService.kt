@@ -8,6 +8,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
+import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.util.EventLogger
@@ -80,6 +81,7 @@ class PlaybackService : MediaSessionService() {
         }
         session = MediaSession.Builder(this, player)
             .setCallback(SessionCallback())
+            .setBitmapLoader(ArtworkLoader(DataSourceBitmapLoader.Builder(this).setMaximumOutputDimension(MAX_PICTURE_PX).build()))
             .apply { openApp?.let(::setSessionActivity) }
             .build()
 
@@ -256,5 +258,6 @@ class PlaybackService : MediaSessionService() {
         const val PREFETCH_AHEAD = 5
         const val MAX_AUTO_SKIPS = 5
         const val RELEASE_RECEIVER_AFTER_MS = 30_000L
+        const val MAX_PICTURE_PX = 1_024
     }
 }

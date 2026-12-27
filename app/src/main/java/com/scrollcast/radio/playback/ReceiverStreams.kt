@@ -175,14 +175,14 @@ internal object KiwiAudio {
         return out
     }
 
-    /** Header of a mono 16-bit WAV stream with no end: both sizes are the "unknown" value. */
-    fun wavHeader(sampleRate: Int): ByteArray {
+    /** Header of a 16-bit WAV stream with no end: both sizes are the "unknown" value. */
+    fun wavHeader(sampleRate: Int, channels: Int = 1): ByteArray {
         val out = java.io.ByteArrayOutputStream(44)
         fun text(s: String) = out.write(s.toByteArray(Charsets.US_ASCII))
         fun int(v: Int) = repeat(4) { out.write(v ushr (8 * it) and 0xff) }
         fun short(v: Int) = repeat(2) { out.write(v ushr (8 * it) and 0xff) }
         text("RIFF"); int(-1); text("WAVE")
-        text("fmt "); int(16); short(1); short(1); int(sampleRate); int(sampleRate * 2); short(2); short(16)
+        text("fmt "); int(16); short(1); short(channels); int(sampleRate); int(sampleRate * channels * 2); short(channels * 2); short(16)
         text("data"); int(-1)
         return out.toByteArray()
     }

@@ -10,6 +10,7 @@ import java.net.InetSocketAddress
 import java.net.MulticastSocket
 import java.net.NetworkInterface
 import java.net.SocketTimeoutException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -35,8 +36,10 @@ internal fun localNetworks(): List<NetworkInterface> =
  *
  * A device that doesn't answer even that may still answer the search used for DLNA, which is a
  * different message. Its description then has all that's needed to write the announcement for it.
+ *
+ * And when no search gets through at all, devices found before are asked at the address they had.
  */
-internal class CastFinder(http: OkHttpClient) {
+internal class CastFinder(http: OkHttpClient, private val seen: SeenAddresses) {
     private val http = http.newBuilder().callTimeout(5, TimeUnit.SECONDS).followRedirects(false).build()
 
     /** Keeps asking on every local network until cancelled. */
@@ -69,9 +72,15 @@ internal class CastFinder(http: OkHttpClient) {
                 val search = DlnaProtocol.searchMessage(DlnaProtocol.DIAL).toByteArray()
                 val searchGroup = InetSocketAddress(DlnaProtocol.SEARCH_ADDRESS, DlnaProtocol.SEARCH_PORT)
                 /** Devices whose own answer came through, by id. */
-                val answered = mutableSetOf<String>()
+                val answered: MutableSet<String> = ConcurrentHashMap.newKeySet()
                 /** What devices say about themselves, by the address it is at. */
-                val described = mutableMapOf<String, CastDescription>()
+                val described = ConcurrentHashMap<String, CastDescription>()
+                /** Repeats what the device at [url] says about itself, unless it has spoken. */
+                fun announceFor(url: String, address: Inet4Address) {
+                    val device = described[url] ?: describe(url)?.also { described[url] = it } ?: return
+                    seen.add(address)
+                    if (device.id !in answered) announce(Mdns.announcement(device, address))
+                }
                 val buffer = ByteArray(9_000)
                 val startedAt = System.nanoTime() / 1_000_000
                 var nextAt = startedAt
@@ -83,6 +92,13 @@ internal class CastFinder(http: OkHttpClient) {
                             // One kind of address failing mustn't stop the other.
                             runCatching { ask.send(DatagramPacket(question, question.size, group)) }
                         }
+                        if (now - startedAt >= PATIENCE_MS) for (address in seen.all()) launch {
+                            // Apart from the rest: one that is off keeps us waiting. By now the
+                            // search may be over and the socket closed.
+                            runCatching {
+                                announceFor(CastDescription.urlAt(address), InetAddress.getByName(address) as Inet4Address)
+                            }
+                        }
                         nextAt = now + 3_000
                     }
                     val packet = DatagramPacket(buffer, buffer.size)
@@ -91,6 +107,7 @@ internal class CastFinder(http: OkHttpClient) {
                     val copy = Mdns.castAnswer(message)
                     if (copy != null) {
                         Mdns.deviceId(copy)?.let(answered::add)
+                        seen.add(packet.address)
                         announce(copy)
                         continue
                     }
@@ -99,8 +116,7 @@ internal class CastFinder(http: OkHttpClient) {
                     val sender = packet.address as? Inet4Address ?: continue
                     val url = DlnaProtocol.descriptionUrl(String(message), sender.hostAddress.orEmpty())
                         ?.takeIf(CastDescription::isAt) ?: continue
-                    val device = described[url] ?: describe(url)?.also { described[url] = it } ?: continue
-                    if (device.id !in answered) announce(Mdns.announcement(device, sender))
+                    announceFor(url, sender)
                 }
             }
         }
@@ -125,6 +141,8 @@ internal data class CastDescription(val id: String, val name: String, val model:
     companion object {
         /** Cast devices serve their description here; TVs may have others for other services. */
         private const val PORT = 8008
+
+        fun urlAt(address: String) = "http://$address:$PORT/ssdp/device-desc.xml"
 
         fun isAt(url: String): Boolean = url.toHttpUrlOrNull()?.port == PORT
 

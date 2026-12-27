@@ -47,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,7 +71,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.scrollcast.radio.data.Station
 import com.scrollcast.radio.playback.QueueMode
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 @Composable
 fun FeedScreen(
@@ -157,14 +160,25 @@ fun StationPager(vm: FeedViewModel, state: PlayerUiState) {
     }
     val pagerState = rememberPagerState(initialPage = state.currentIndex) { state.stations.size }
 
+    val playerIndex by rememberUpdatedState(state.currentIndex)
     LaunchedEffect(pagerState) {
-        // drop(1): the first value is just the starting page, not a swipe.
-        snapshotFlow { pagerState.settledPage }.drop(1).collect(vm::onPageSettled)
-    }
-    LaunchedEffect(state.currentIndex, state.stations.size) {
-        if (pagerState.currentPage != state.currentIndex && !pagerState.isScrollInProgress) {
-            pagerState.animateScrollToPage(state.currentIndex)
-        }
+        // Starts from the pager's page, so a player that has moved on since is caught up with.
+        val sync = PagerSync(page = pagerState.settledPage, index = pagerState.settledPage)
+        snapshotFlow { Triple(pagerState.isScrollInProgress, pagerState.settledPage, playerIndex) }
+            .collect { (scrolling, page, index) ->
+                if (scrolling) return@collect
+                when (val move = sync.atRest(page, index)) {
+                    is PagerSync.Move.Player -> vm.onPageSettled(move.page)
+                    is PagerSync.Move.Pager -> try {
+                        // Later moves wait until this one is done.
+                        pagerState.animateScrollToPage(move.page)
+                    } catch (e: CancellationException) {
+                        currentCoroutineContext().ensureActive()
+                        // Otherwise a finger took over the pager; where it stops is a swipe.
+                    }
+                    null -> Unit
+                }
+            }
     }
 
     VerticalPager(

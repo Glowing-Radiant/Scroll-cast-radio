@@ -49,6 +49,7 @@ class DlnaOutputTest {
         @Volatile var uri = ""
         @Volatile var received = 0
         @Volatile var refuse = false
+        @Volatile var onlyWav = false
 
         init {
             thread(isDaemon = true) {
@@ -73,7 +74,11 @@ class DlnaOutputTest {
 
         private fun act(action: String, body: String): String? {
             when (action) {
-                "SetAVTransportURI" -> { if (refuse) return null; uri = DlnaProtocol.value(body, "CurrentURI")!! }
+                "SetAVTransportURI" -> {
+                    val next = DlnaProtocol.value(body, "CurrentURI")!!
+                    if (refuse || onlyWav && !next.endsWith(".wav")) return null
+                    uri = next
+                }
                 "Play" -> {
                     val connection = URL(uri).openConnection() as HttpURLConnection
                     received = connection.inputStream.use { it.readNBytes(50_000).size }
@@ -101,7 +106,7 @@ class DlnaOutputTest {
 
     private val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val speaker = FakeSpeaker()
-    private val relay = StreamRelay({ url -> if ("dead" in url) throw IOException() else FakeSource() })
+    private val relay = StreamRelay({ url -> if ("dead" in url) throw IOException() else FakeSource() }, { FakeSource() })
     private val log = Log()
     private var lost = false
     private val type = "urn:schemas-upnp-org:service:AVTransport:1"
@@ -158,6 +163,15 @@ class DlnaOutputTest {
         await("playing") { "playing" in log.events }
         speaker.state = "STOPPED"
         await("paused") { "paused" in log.events }
+    }
+
+    @Test
+    fun decodesWhatTheDeviceRefuses() {
+        speaker.onlyWav = true
+        onMain { output.listener = log; output.load(RemoteStream("http://station/live", "audio/aac", "A")) }
+        await("playing") { "playing" in log.events }
+        assertTrue(speaker.uri, speaker.uri.startsWith("http://127.0.0.1:") && speaker.uri.endsWith(".wav"))
+        assertTrue(log.events.none { it.startsWith("failed") })
     }
 
     @Test

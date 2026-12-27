@@ -49,7 +49,8 @@ class CastDevices(private val context: Context, http: OkHttpClient, private val 
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     private val dlna = DlnaClient(http)
-    private val finder = CastFinder(http)
+    private val seen = SeenAddresses(context.getSharedPreferences("cast_devices", Context.MODE_PRIVATE))
+    private val finder = CastFinder(http, seen)
     private val renderers = MutableStateFlow<Map<String, DlnaRenderer>>(emptyMap())
     private var scan: Job? = null
     private var connectTimeout: Job? = null
@@ -131,6 +132,7 @@ class CastDevices(private val context: Context, http: OkHttpClient, private val 
         val device = (_state.value as? CastState.Connecting)?.device
         // Given up on in the meantime.
         if (device == null || !GoogleCast.owns(device)) return google.disconnect()
+        seen.add(session.castDevice?.inetAddress)
         connected(device, GoogleCastOutput(session, relay, scope, onRelease = { google.disconnect(session) }))
     }
 

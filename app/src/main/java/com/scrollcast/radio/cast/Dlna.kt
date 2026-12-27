@@ -168,17 +168,14 @@ internal class DlnaOutput(
 
     private suspend fun run(stream: RemoteStream) {
         try {
-            stopRelay()
-            val url = if (StreamFormats.dlnaNeedsRelay(stream)) {
-                withContext(Dispatchers.IO) { relay.serve(stream, InetAddress.getByName(device.host)) }.also { relayed = it }
-            } else {
-                stream.url
+            val decode = StreamFormats.needsDecoding(stream)
+            try {
+                start(stream, decode)
+            } catch (e: DlnaRefused) {
+                // The device can't play it. The phone may do better, so have it decode the station.
+                if (decode) throw e
+                start(stream, decode = true)
             }
-            // Some devices only take a new address once stopped; others object to stopping twice.
-            ignoringErrors { transport("Stop") }
-            transport("SetAVTransportURI", "CurrentURI" to url, "CurrentURIMetaData" to DlnaProtocol.metadata(stream, url))
-            transport("Play", "Speed" to "1")
-            watch()
         } catch (e: DlnaRefused) {
             listener?.onFailed(e.message ?: "The device wouldn't play this station.")
         } catch (_: IOException) {
@@ -187,13 +184,29 @@ internal class DlnaOutput(
         }
     }
 
+    /** Starts the station and follows it until it stops; throws [DlnaRefused] if it never plays. */
+    private suspend fun start(stream: RemoteStream, decode: Boolean) {
+        stopRelay()
+        val url = if (decode || StreamFormats.dlnaNeedsRelay(stream)) {
+            withContext(Dispatchers.IO) { relay.serve(stream, InetAddress.getByName(device.host), decode) }.also { relayed = it }
+        } else {
+            stream.url
+        }
+        val sent = if (decode) stream.copy(mimeType = StreamRelay.WAV) else stream
+        // Some devices only take a new address once stopped; others object to stopping twice.
+        ignoringErrors { transport("Stop") }
+        transport("SetAVTransportURI", "CurrentURI" to url, "CurrentURIMetaData" to DlnaProtocol.metadata(sent, url))
+        transport("Play", "Speed" to "1")
+        watch(if (decode) START_TIMEOUT_NS else DIRECT_TIMEOUT_NS)
+    }
+
     private suspend fun stopRelay() {
         val address = relayed ?: return
         relayed = null
         withContext(Dispatchers.IO) { relay.stop(address) }
     }
 
-    private suspend fun watch() {
+    private suspend fun watch(startTimeoutNs: Long) {
         var misses = 0
         var heard = false
         var polls = 0
@@ -215,7 +228,7 @@ internal class DlnaOutput(
                     return
                 }
             }
-            if (!heard && System.nanoTime() - startedAt > START_TIMEOUT_NS) {
+            if (!heard && System.nanoTime() - startedAt > startTimeoutNs) {
                 throw DlnaRefused("The device couldn't play this station.")
             }
             if (heard && ++polls % VOLUME_EVERY == 0) readVolume()
@@ -261,6 +274,8 @@ internal class DlnaOutput(
         const val MAX_MISSES = 4
         const val VOLUME_EVERY = 3
         const val VOLUME_SETTLE_MS = 100L
+        /** The same as for Google Cast: how long the phone's version gets, and the station itself. */
         const val START_TIMEOUT_NS = 20_000_000_000L
+        const val DIRECT_TIMEOUT_NS = 12_000_000_000L
     }
 }
