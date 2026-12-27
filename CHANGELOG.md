@@ -2,6 +2,9 @@
 
 Each version's section is shown in the app's update screen, so write it for listeners.
 
+## 0.7.2
+- Google Cast devices that were missing from the list on some Wi-Fi networks, even with the phone on the same Wi-Fi, are found again.
+
 ## 0.7.1
 - Casting no longer skips many stations that play fine on the phone. When a TV or speaker can't play a station itself, your phone now plays it and sends it the sound. This covers many Indian stations, TV channels and stations from your own lists.
 - Moving quickly past stations while casting no longer makes the TV stop responding.

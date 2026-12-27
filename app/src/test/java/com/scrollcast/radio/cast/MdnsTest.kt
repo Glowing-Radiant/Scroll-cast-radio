@@ -91,4 +91,33 @@ class MdnsTest {
         val loop = whole.copyOf().also { it[question.size + 1] = question.size.toByte() }
         assertNull(Mdns.castAnswer(loop))
     }
+
+    @Test fun `an answer without an IPv4 address gets one`() {
+        val address = InetAddress.getByName("192.0.2.7") as Inet4Address
+        // Priority, weight, port 8009, then the host "box.local".
+        val service = byteArrayOf(0, 0, 0, 0, 0x1F, 0x49, 3) + "box".toByteArray() + byteArrayOf(5) + "local".toByteArray() + byteArrayOf(0)
+        val answer = answer().let { a ->
+            a[11] = 3
+            a + ByteArrayOutputStream().apply { record(33, 120, service) }.toByteArray()
+        }
+        assertFalse(Mdns.hasAddress(answer))
+
+        val complete = Mdns.withAddress(answer, address)
+        assertTrue(Mdns.hasAddress(complete))
+        assertEquals(4, complete[11].toInt())
+        assertArrayEquals("the rest is as it was", answer.copyOfRange(12, answer.size), complete.copyOfRange(12, answer.size))
+        val added = byteArrayOf(3) + "box".toByteArray() + byteArrayOf(5) + "local".toByteArray() +
+            byteArrayOf(0, 0, 1, 0, 1, 0, 0, 0, 120, 0, 4) + address.address
+        assertArrayEquals(added, complete.copyOfRange(answer.size, complete.size))
+        assertNotNull("still a Cast answer", Mdns.castAnswer(complete))
+    }
+
+    @Test fun `an answer that doesn't name its host is left alone`() {
+        assertArrayEquals(answer(), Mdns.withAddress(answer(), InetAddress.getByName("192.0.2.7") as Inet4Address))
+    }
+
+    @Test fun `an announcement has an address`() {
+        val device = CastDescription("0123456789abcdef0123456789abcdef", "TV", "Box")
+        assertTrue(Mdns.hasAddress(Mdns.announcement(device, InetAddress.getByName("192.0.2.7") as Inet4Address)))
+    }
 }

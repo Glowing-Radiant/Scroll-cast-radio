@@ -38,6 +38,9 @@ internal fun localNetworks(): List<NetworkInterface> =
  * different message. Its description then has all that's needed to write the announcement for it.
  *
  * And when no search gets through at all, devices found before are asked at the address they had.
+ *
+ * Play services ignores devices without an IPv4 address, and some TVs leave it out of their
+ * answers. The last two ways then tell which address belongs there.
  */
 internal class CastFinder(http: OkHttpClient, private val seen: SeenAddresses) {
     private val http = http.newBuilder().callTimeout(5, TimeUnit.SECONDS).followRedirects(false).build()
@@ -71,15 +74,21 @@ internal class CastFinder(http: OkHttpClient, private val seen: SeenAddresses) {
                 fun announce(message: ByteArray) = repeat.send(DatagramPacket(message, message.size, groups.first()))
                 val search = DlnaProtocol.searchMessage(DlnaProtocol.DIAL).toByteArray()
                 val searchGroup = InetSocketAddress(DlnaProtocol.SEARCH_ADDRESS, DlnaProtocol.SEARCH_PORT)
-                /** Devices whose own answer came through, by id. */
+                /** Devices whose own, complete answer came through, by id. */
                 val answered: MutableSet<String> = ConcurrentHashMap.newKeySet()
+                /** Answers that lack an IPv4 address, by device id. */
+                val incomplete = ConcurrentHashMap<String, ByteArray>()
+                val addresses = ConcurrentHashMap<String, Inet4Address>()
                 /** What devices say about themselves, by the address it is at. */
                 val described = ConcurrentHashMap<String, CastDescription>()
                 /** Repeats what the device at [url] says about itself, unless it has spoken. */
                 fun announceFor(url: String, address: Inet4Address) {
                     val device = described[url] ?: describe(url)?.also { described[url] = it } ?: return
                     seen.add(address)
-                    if (device.id !in answered) announce(Mdns.announcement(device, address))
+                    addresses[device.id] = address
+                    if (device.id in answered) return
+                    val own = incomplete[device.id]?.let { Mdns.withAddress(it, address) }
+                    announce(own ?: Mdns.announcement(device, address))
                 }
                 val buffer = ByteArray(9_000)
                 val startedAt = System.nanoTime() / 1_000_000
@@ -92,7 +101,7 @@ internal class CastFinder(http: OkHttpClient, private val seen: SeenAddresses) {
                             // One kind of address failing mustn't stop the other.
                             runCatching { ask.send(DatagramPacket(question, question.size, group)) }
                         }
-                        if (now - startedAt >= PATIENCE_MS) for (address in seen.all()) launch {
+                        if (now - startedAt >= PATIENCE_MS || incomplete.isNotEmpty()) for (address in seen.all()) launch {
                             // Apart from the rest: one that is off keeps us waiting. By now the
                             // search may be over and the socket closed.
                             runCatching {
@@ -106,13 +115,19 @@ internal class CastFinder(http: OkHttpClient, private val seen: SeenAddresses) {
                     val message = buffer.copyOf(packet.length)
                     val copy = Mdns.castAnswer(message)
                     if (copy != null) {
-                        Mdns.deviceId(copy)?.let(answered::add)
+                        val id = Mdns.deviceId(copy)
                         seen.add(packet.address)
-                        announce(copy)
+                        if (id == null || Mdns.hasAddress(copy)) {
+                            id?.let(answered::add)
+                            announce(copy)
+                        } else {
+                            incomplete[id] = copy
+                            announce(addresses[id]?.let { Mdns.withAddress(copy, it) } ?: copy)
+                        }
                         continue
                     }
                     // Devices speak best for themselves, so give them time to.
-                    if (now - startedAt < PATIENCE_MS) continue
+                    if (now - startedAt < PATIENCE_MS && incomplete.isEmpty()) continue
                     val sender = packet.address as? Inet4Address ?: continue
                     val url = DlnaProtocol.descriptionUrl(String(message), sender.hostAddress.orEmpty())
                         ?.takeIf(CastDescription::isAt) ?: continue
@@ -237,25 +252,54 @@ internal object Mdns {
     fun castAnswer(message: ByteArray): ByteArray? = try {
         val out = message.copyOf()
         val isAnswer = message.u16(2) and 0x800F == 0x8000
-        var at = HEADER
-        repeat(message.u16(4)) { at = message.name(at).second + 4 }
         var cast = false
-        repeat(if (isAnswer) message.u16(6) + message.u16(8) + message.u16(10) else 0) {
-            val (name, end) = message.name(at)
-            val type = message.u16(end)
+        if (isAnswer) message.forEachRecord { name, type, end ->
             if (type == TYPE_PTR && (name.equals(CAST, true) || name.endsWith(".$CAST", true))) cast = true
             val lifetime = (message.u16(end + 4) shl 16) or message.u16(end + 6)
             // Zero means the device is leaving.
             if (type != TYPE_OPT && lifetime in 1 until LIFETIME_S) {
                 out[end + 4] = 0; out[end + 5] = 0; out[end + 6] = 0; out[end + 7] = LIFETIME_S.toByte()
             }
-            at = end + 10 + message.u16(end + 8)
-            if (at > message.size) throw IndexOutOfBoundsException()
         }
         out[0] = 0; out[1] = 0
         out.takeIf { cast }
     } catch (_: IndexOutOfBoundsException) {
         null
+    }
+
+    /** Whether the [answer] of a device says what its IPv4 address is. */
+    fun hasAddress(answer: ByteArray): Boolean {
+        var found = false
+        answer.forEachRecord { _, type, _ -> if (type == TYPE_A) found = true }
+        return found
+    }
+
+    /** [answer] with the device's IPv4 [address] added; unchanged if it doesn't name its host. */
+    fun withAddress(answer: ByteArray, address: Inet4Address): ByteArray {
+        var host: String? = null
+        // Priority, weight and port come before the host's name.
+        answer.forEachRecord { _, type, end -> if (type == TYPE_SRV) host = answer.name(end + 10 + 6).first }
+        val name = host ?: return answer
+        return ByteArrayOutputStream().apply {
+            write(answer)
+            record(encode(name.split('.')), TYPE_A, address.address)
+        }.toByteArray().also {
+            val count = answer.u16(10) + 1
+            it[10] = (count shr 8).toByte()
+            it[11] = count.toByte()
+        }
+    }
+
+    /** Calls [action] with each record's name, type, and where its name ends and its type begins. */
+    private inline fun ByteArray.forEachRecord(action: (name: String, type: Int, end: Int) -> Unit) {
+        var at = HEADER
+        repeat(u16(4)) { at = name(at).second + 4 }
+        repeat(u16(6) + u16(8) + u16(10)) {
+            val (name, end) = name(at)
+            at = end + 10 + u16(end + 8)
+            if (at > size) throw IndexOutOfBoundsException()
+            action(name, u16(end), end)
+        }
     }
 
     private fun ByteArray.u8(at: Int) = this[at].toInt() and 0xFF
