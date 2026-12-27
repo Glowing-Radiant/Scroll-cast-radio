@@ -11,6 +11,8 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.scrollcast.radio.BuildConfig
 import com.scrollcast.radio.appGraph
+import com.scrollcast.radio.cast.CastDevice
+import com.scrollcast.radio.cast.CastState
 import com.scrollcast.radio.data.AudioPrefs
 import com.scrollcast.radio.data.CatalogEntry
 import com.scrollcast.radio.data.FeedPrefs
@@ -111,6 +113,10 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     val audio: StateFlow<AudioPrefs> = graph.settings.audio
     val audioCapabilities: StateFlow<AudioCapabilities> = graph.audioEffects.capabilities
 
+    /** TVs and speakers on the local network, and which of them (or the phone) is playing. */
+    val castDevices: StateFlow<List<CastDevice>> = graph.cast.devices
+    val castState: StateFlow<CastState> = graph.cast.state
+
     val update: StateFlow<UpdateState> = graph.updater.state
     val updatesEnabled: Boolean = graph.updater.isEnabled
     val versionName: String = BuildConfig.VERSION_NAME
@@ -141,7 +147,8 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         override fun onEvents(player: Player, events: Player.Events) = sync(player)
 
         override fun onPlayerError(error: PlaybackException) {
-            announcePrefix = "Previous station didn't respond. "
+            val device = (castState.value as? CastState.Connected)?.device
+            announcePrefix = if (device == null) "Previous station didn't respond. " else "Previous station didn't play on ${device.name}. "
             val c = controller ?: return
             if (c.mediaItemCount <= 1) announce("This station isn't responding. Swipe for another.")
         }
@@ -162,6 +169,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             updateScreenVisible.collect { visible -> setHold(visible) }
         }
+        viewModelScope.launch { graph.cast.messages.collect(::announce) }
 
         if (updatesEnabled) viewModelScope.launch {
             graph.updater.check()
@@ -274,6 +282,16 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     fun ensurePlaying() = withController { c ->
         if (!c.isPlaying) c.resume()
     }
+
+    // --- Casting -----------------------------------------------------------------------------
+
+    fun startCastScan() = graph.cast.startScan()
+
+    fun stopCastScan() = graph.cast.stopScan()
+
+    fun castTo(device: CastDevice) = graph.cast.connect(device)
+
+    fun playOnPhone() = graph.cast.disconnect()
 
     fun retry() = graph.feed.requestMore()
 

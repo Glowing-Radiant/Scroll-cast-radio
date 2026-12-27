@@ -2,6 +2,14 @@
 
 Each version's section is shown in the app's update screen, so write it for listeners.
 
+## 0.7.0
+- Cast to other devices: play stations on a TV or speaker that uses the same Wi-Fi. Use the cast button on any station, or the Cast to a device action with your screen reader.
+- Works with Google Cast devices (Chromecast, Google TV, Nest speakers) and with DLNA devices, which include many smart TVs and network speakers.
+- Google Cast devices can be found even on some Wi-Fi networks that lose their announcements.
+- Swipe, headset and lock screen buttons still change the station, and the volume keys control the device you cast to.
+- Choose This phone in the same list to stop casting. If the device disconnects by itself, playback pauses instead of starting on your phone's speaker.
+- The Audio settings only change sound played on the phone itself.
+
 ## 0.6.0
 - Two new kinds of station: live radio receivers that people share online. Turn them on in Settings under "Stations from".
   - KiwiSDR: shortwave receivers around the world, each on the frequency its owner picked.

@@ -18,6 +18,12 @@ import com.scrollcast.radio.data.providers.SomaFmProvider
 import com.scrollcast.radio.data.providers.UserSources
 import com.scrollcast.radio.playback.AudioEffects
 import com.scrollcast.radio.playback.QueueState
+import com.scrollcast.radio.playback.RoutingDataSource
+import com.scrollcast.radio.cast.CastDevices
+import com.scrollcast.radio.cast.StreamRelay
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import com.scrollcast.radio.update.AppUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -73,6 +79,22 @@ class AppGraph(context: Context) {
     val updater = AppUpdater(context, http, json)
     val queue = QueueState()
     val audioEffects = AudioEffects(settings, scope)
+
+    /** Opens station streams, for the player and for the relay to cast devices. */
+    val streams: DataSource.Factory = RoutingDataSource.Factory(
+        DefaultDataSource.Factory(
+            context,
+            DefaultHttpDataSource.Factory()
+                .setUserAgent(USER_AGENT)
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(10_000)
+                .setReadTimeoutMs(15_000),
+        ),
+        http,
+    )
+
+    /** Playing on TVs and speakers on the local network. */
+    val cast = CastDevices(context, http, StreamRelay.create(context, streams))
 
     companion object {
         val USER_AGENT = "ScrollCastRadio/${BuildConfig.VERSION_NAME}"

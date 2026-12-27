@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.ScrollAxisRange
 import androidx.compose.ui.semantics.verticalScrollAxisRange
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
@@ -139,11 +140,15 @@ fun FeedScreen(
 fun StationPager(vm: FeedViewModel, state: PlayerUiState) {
     val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
     val sources by vm.feedSources.collectAsStateWithLifecycle()
+    val castState by vm.castState.collectAsStateWithLifecycle()
+    val castDevice = castState.deviceName
     val context = LocalContext.current
+    var castDialogOpen by rememberSaveable { mutableStateOf(false) }
     var shareTarget by remember { mutableStateOf<Station?>(null) }
     var identifyPrompt by remember { mutableStateOf<IdentifyPrompt?>(null) }
     val identify = { anyway: Boolean ->
-        if (!anyway && SongId.playsToHeadphones(context)) {
+        // While casting, the sound is in the room whatever the phone is plugged into.
+        if (!anyway && castDevice == null && SongId.playsToHeadphones(context)) {
             identifyPrompt = IdentifyPrompt.Headphones
         } else {
             vm.ensurePlaying()
@@ -187,6 +192,7 @@ fun StationPager(vm: FeedViewModel, state: PlayerUiState) {
                 state.isPlaying -> PlayStatus.Playing
                 else -> PlayStatus.Paused
             },
+            castDevice = castDevice,
             isFavorite = station.uuid in favoriteIds,
             onTogglePlay = vm::togglePlay,
             onNext = vm::next,
@@ -196,8 +202,11 @@ fun StationPager(vm: FeedViewModel, state: PlayerUiState) {
             onShareApp = { shareText(context, vm.appShareText(station)) },
             onShareDirect = { shareText(context, vm.directShareText(station)) },
             onIdentify = { identify(false) },
+            onCast = { castDialogOpen = true },
         )
     }
+
+    if (castDialogOpen) CastDialog(vm, onDismiss = { castDialogOpen = false })
 
     when (identifyPrompt) {
         IdentifyPrompt.Headphones -> AlertDialog(
@@ -248,6 +257,8 @@ private fun StationPage(
     /** The provider's name, shown when the feed mixes several; null otherwise. */
     source: String?,
     status: PlayStatus,
+    /** The TV or speaker stations play on; null for the phone itself. */
+    castDevice: String?,
     isFavorite: Boolean,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
@@ -257,6 +268,7 @@ private fun StationPage(
     onShareApp: () -> Unit,
     onShareDirect: () -> Unit,
     onIdentify: () -> Unit,
+    onCast: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Column(
@@ -276,7 +288,7 @@ private fun StationPage(
                     onClick = onTogglePlay,
                 )
                 .semantics(mergeDescendants = true) {
-                    stateDescription = status.spoken
+                    stateDescription = if (castDevice == null) status.spoken else "${status.spoken}, on $castDevice"
                     customActions = listOf(
                         CustomAccessibilityAction("Next station") { onNext(); true },
                         CustomAccessibilityAction("Previous station") { onPrevious(); true },
@@ -286,6 +298,7 @@ private fun StationPage(
                         CustomAccessibilityAction("Share app link") { onShareApp(); true },
                         CustomAccessibilityAction("Share stream link") { onShareDirect(); true },
                         CustomAccessibilityAction("Identify song") { onIdentify(); true },
+                        CustomAccessibilityAction("Cast to a device") { onCast(); true },
                     )
                 },
             verticalArrangement = Arrangement.Center,
@@ -316,6 +329,16 @@ private fun StationPage(
                 Spacer(Modifier.height(6.dp))
                 Text("From $source", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
             }
+            if (castDevice != null) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "On $castDevice",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.primary,
+                    // Screen readers already hear this as part of the station's state.
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
+            }
             Spacer(Modifier.height(40.dp))
             Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
                 when (status) {
@@ -344,6 +367,14 @@ private fun StationPage(
             }
             IconButton(onClick = onIdentify, modifier = Modifier.size(64.dp)) {
                 Icon(MusicNoteIcon, contentDescription = "Identify song", modifier = Modifier.size(32.dp))
+            }
+            IconButton(onClick = onCast, modifier = Modifier.size(64.dp)) {
+                Icon(
+                    CastIcon,
+                    contentDescription = if (castDevice == null) "Cast to a device" else "Casting to $castDevice",
+                    tint = if (castDevice == null) colors.onBackground else colors.primary,
+                    modifier = Modifier.size(32.dp),
+                )
             }
         }
     }

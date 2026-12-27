@@ -42,12 +42,20 @@ station, like reels. It's minimal by design and fully usable with TalkBack.
 - **Audio** (optional, in Settings): even out loudness between stations, bass boost, and an
   equalizer with a Voice clarity preset plus the phone's own presets.
 
+- **Casting** to TVs and speakers on the same network, from the cast button on any station:
+  Google Cast devices (Chromecast, Google TV, Nest; needs Google Play services on the phone) and
+  DLNA devices (many smart TVs, network speakers and receivers). The feed stays on the phone,
+  which sends the device one station at a time, so swiping, headset and lock-screen buttons keep
+  working, and the volume keys control the device. If the device disappears, playback pauses
+  instead of moving to the phone's speaker. Cast devices whose announcements get lost on the
+  Wi-Fi are looked for in two other ways.
+
 ## Accessibility
 - One-finger swipe up/down changes station. Each station fills the whole screen, so TalkBack
   users get the same thing with a two-finger swipe.
 - The station is a single TalkBack stop that reads the name, country, genres and play state.
   Double-tap plays or pauses. It also has custom actions: next, previous, favorite, share app
-  link, share stream link.
+  link, share stream link, identify song, cast to a device.
 - New stations and actions are announced through a polite live region, without moving focus.
 - Headset, Bluetooth and lock-screen next/previous move through the feed, because the player's
   playlist *is* the feed.
@@ -108,6 +116,10 @@ The catalog (Settings lists) and the feed mixer work over whichever sources are 
 ## Layout
 - `data/`: Radio Browser client (mirror failover), feed builder, favorites, filters, share links
 - `playback/PlaybackService.kt`: Media3 session and ExoPlayer; keeps the feed topped up
+- `cast/`: device discovery (`CastDevices`), the player used while casting (`RemotePlayer`), the
+  search for Cast devices that Play services misses (`CastFinder`), the two kinds of device behind `RemoteOutput` (`GoogleCastOutput`, `DlnaOutput`), and `StreamRelay`,
+  a small HTTP server that passes on streams a device can't open itself (live receivers, and https
+  on DLNA). It serves only the current station, at a random address, while a device needs it.
 - `ui/`: Compose screens (feed, favorites, settings, update dialog) and `FeedViewModel`
 - `update/`: GitHub Releases update check and installer
 - `docs/`: GitHub Pages site with the "open in app" redirect page

@@ -107,6 +107,7 @@ dependencies {
   implementation(libs.androidx.media3.exoplayer.dash)
   implementation(libs.androidx.media3.session)
 
+  implementation(libs.play.services.cast.framework)
   implementation(libs.okhttp)
   implementation(libs.kotlinx.serialization.json)
 

@@ -8,8 +8,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.util.EventLogger
@@ -20,6 +18,10 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.scrollcast.radio.AppGraph
 import com.scrollcast.radio.BuildConfig
 import com.scrollcast.radio.appGraph
+import com.scrollcast.radio.cast.CastRoute
+import com.scrollcast.radio.cast.RemotePlayer
+import com.scrollcast.radio.cast.RemoteStream
+import com.scrollcast.radio.cast.StreamFormats
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -30,12 +32,17 @@ import kotlinx.coroutines.launch
 /**
  * Owns the player. The player's playlist *is* the feed: swiping, headset buttons and the
  * lock screen all move through the same list, and the service keeps it topped up.
+ *
+ * While casting, a [RemotePlayer] takes over the list and the session; [player] is whichever of
+ * the two is in charge.
  */
 class PlaybackService : MediaSessionService() {
 
     private val scope = MainScope()
     private val graph: AppGraph get() = appGraph
     private var session: MediaSession? = null
+    private lateinit var phonePlayer: ExoPlayer
+    private lateinit var player: Player
     private var loadJob: Job? = null
     private var releaseJob: Job? = null
     private var consecutiveErrors = 0
@@ -43,15 +50,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        val http = DefaultHttpDataSource.Factory()
-            .setUserAgent(AppGraph.USER_AGENT)
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(10_000)
-            .setReadTimeoutMs(15_000)
-        val player = ExoPlayer.Builder(this, AudioOnly.RenderersFactory(this))
-            .setMediaSourceFactory(
-                DefaultMediaSourceFactory(RoutingDataSource.Factory(DefaultDataSource.Factory(this, http), graph.http)),
-            )
+        val phonePlayer = ExoPlayer.Builder(this, AudioOnly.RenderersFactory(this))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(graph.streams))
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -63,14 +63,16 @@ class PlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         // TV channels and other video streams play their sound only.
-        AudioOnly(player).attach()
-        player.addListener(PlayerEvents(player))
+        AudioOnly(phonePlayer).attach()
+        phonePlayer.addListener(PlayerEvents(phonePlayer))
+        this.phonePlayer = phonePlayer
+        player = phonePlayer
         // Dev builds log formats, loads and errors to logcat (tag EventLogger).
-        if (BuildConfig.DEBUG) player.addAnalyticsListener(EventLogger())
+        if (BuildConfig.DEBUG) phonePlayer.addAnalyticsListener(EventLogger())
 
         // A fixed audio session lets the optional enhancements (Settings → Audio) attach to it.
         val audioSession = getSystemService(AudioManager::class.java).generateAudioSessionId()
-        player.audioSessionId = audioSession
+        phonePlayer.audioSessionId = audioSession
         graph.audioEffects.attach(audioSession)
 
         val openApp = packageManager.getLaunchIntentForPackage(packageName)?.let {
@@ -81,9 +83,10 @@ class PlaybackService : MediaSessionService() {
             .apply { openApp?.let(::setSessionActivity) }
             .build()
 
-        scope.launch { graph.settings.feed.drop(1).collect { resetFeed(player) } }
-        scope.launch { graph.feed.moreRequests.collect { ensureAhead(player, force = true) } }
-        ensureAhead(player)
+        scope.launch { graph.settings.feed.drop(1).collect { resetFeed() } }
+        scope.launch { graph.feed.moreRequests.collect { ensureAhead(force = true) } }
+        scope.launch { graph.cast.route.collect(::follow) }
+        ensureAhead()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -91,16 +94,61 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         scope.cancel()
         graph.audioEffects.release()
-        session?.run {
-            player.release()
-            release()
-        }
+        graph.cast.shutDown()
+        session?.release()
         session = null
+        if (player !== phonePlayer) player.release()
+        phonePlayer.release()
         super.onDestroy()
     }
 
+    /** Hands the feed over to a cast device, or back to the phone. */
+    private fun follow(route: CastRoute) {
+        val from = player
+        if (route.output == null && from === phonePlayer) return
+        val to = route.output
+            ?.let { output -> RemotePlayer(output, ::describe).also { it.addListener(PlayerEvents(it)) } }
+            ?: phonePlayer
+        val items = (0 until from.mediaItemCount).map(from::getMediaItemAt)
+        val index = from.currentMediaItemIndex
+        val playing = from.playWhenReady && route.carryOn && !graph.queue.hold.value
+
+        // The new player gets the feed before it takes over, so the screen never sees an empty one.
+        if (items.isEmpty()) to.clearMediaItems() else to.setMediaItems(items, index.coerceIn(items.indices), C.TIME_UNSET)
+        player = to // from here on, [from] is no longer listened to
+        session?.player = to
+        releaseJob?.cancel()
+        consecutiveErrors = 0
+        // Never both at once: silence the old one before the new one starts.
+        if (from === phonePlayer) {
+            from.stop()
+            from.clearMediaItems()
+        } else {
+            from.release()
+        }
+        to.playWhenReady = playing
+        // Even paused, so the notification stays and its play button works. Not a live receiver on
+        // the phone, though: that would hold one of its few listener places for nothing.
+        val url = to.currentMediaItem?.localConfiguration?.uri?.toString()
+        if (url != null && (playing || to !== phonePlayer || !SocketStreams.isSocketStream(url))) to.prepare()
+        ensureAhead()
+    }
+
+    /** What a cast device is told about a station. */
+    private fun describe(item: MediaItem): RemoteStream {
+        val local = item.localConfiguration
+        val url = (local?.uri ?: item.requestMetadata.mediaUri).toString()
+        return RemoteStream(
+            url = url,
+            mimeType = StreamFormats.mimeType(local?.mimeType, url, graph.feed.cached(item.stationId)?.codec.orEmpty()),
+            title = item.mediaMetadata.title?.toString().orEmpty(),
+            subtitle = item.mediaMetadata.artist?.toString().orEmpty(),
+            artworkUrl = item.mediaMetadata.artworkUri?.toString(),
+        )
+    }
+
     /** Appends a batch when fewer than [PREFETCH_AHEAD] stations are queued after the current one. */
-    private fun ensureAhead(player: Player, force: Boolean = false) {
+    private fun ensureAhead(force: Boolean = false) {
         // The favorites feed is a fixed list; only the discovery feed grows.
         if (graph.queue.mode.value != QueueMode.Feed) return
         if (loadJob?.isActive == true) return
@@ -109,6 +157,7 @@ class PlaybackService : MediaSessionService() {
         loadJob = scope.launch {
             val batch = graph.feed.nextBatch()
             if (batch.isEmpty()) return@launch
+            val player = player // casting may have started or ended meanwhile
             if (graph.queue.mode.value != QueueMode.Feed) {
                 // Switched to favorites while loading: keep the batch for when the feed returns.
                 graph.queue.parkedFeed = graph.queue.parkedFeed + batch.map { it.uuid }
@@ -123,7 +172,7 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private fun resetFeed(player: Player) {
+    private fun resetFeed() {
         loadJob?.cancel()
         graph.feed.resetServed()
         if (graph.queue.mode.value == QueueMode.Favorites) {
@@ -133,15 +182,16 @@ class PlaybackService : MediaSessionService() {
             return
         }
         player.clearMediaItems()
-        ensureAhead(player)
+        ensureAhead()
     }
 
     /**
      * A live receiver (KiwiSDR, FM-DX) has only a few listener slots, and the player keeps its
      * connection open while paused. Give the slot back after a short pause; play reconnects.
      */
-    private fun releasePausedReceiver(player: Player) {
+    private fun releasePausedReceiver() {
         releaseJob?.cancel()
+        val player = player
         val item = player.currentMediaItem ?: return
         val url = item.localConfiguration?.uri?.toString() ?: return
         if (player.playWhenReady || !SocketStreams.isSocketStream(url) || player.playbackState == Player.STATE_IDLE) return
@@ -151,17 +201,26 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private inner class PlayerEvents(private val player: Player) : Player.Listener {
+    private inner class PlayerEvents(private val source: Player) : Player.Listener {
+        /** The other player (phone or cast device) has nothing to say. */
+        private val inCharge get() = source === player
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            ensureAhead(player)
-            releasePausedReceiver(player)
+            if (!inCharge) return
+            ensureAhead()
+            releasePausedReceiver()
         }
 
-        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = releasePausedReceiver(player)
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (inCharge) releasePausedReceiver()
+        }
 
-        override fun onTimelineChanged(timeline: Timeline, reason: Int) = ensureAhead(player)
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            if (inCharge) ensureAhead()
+        }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (!inCharge) return
             if (playbackState != Player.STATE_READY) return
             consecutiveErrors = 0
             val id = player.currentMediaItem?.stationId ?: return
@@ -170,6 +229,7 @@ class PlaybackService : MediaSessionService() {
 
         /** A dead stream is dropped from the feed and the next station starts. */
         override fun onPlayerError(error: PlaybackException) {
+            if (!inCharge) return
             consecutiveErrors++
             if (consecutiveErrors > MAX_AUTO_SKIPS || player.mediaItemCount <= 1) return
             player.removeMediaItem(player.currentMediaItemIndex)
