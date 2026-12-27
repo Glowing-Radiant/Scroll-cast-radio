@@ -2,6 +2,9 @@
 
 Each version's section is shown in the app's update screen, so write it for listeners.
 
+## 0.7.3
+- Checking for updates no longer fails with a connection error while your internet is working. GitHub limits how often one internet address may ask, and the app now asks in a way that isn't limited like that.
+
 ## 0.7.2
 - Google Cast devices that were missing from the list on some Wi-Fi networks, even with the phone on the same Wi-Fi, are found again.
 

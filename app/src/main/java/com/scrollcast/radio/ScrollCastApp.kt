@@ -76,7 +76,7 @@ class AppGraph(context: Context) {
     val catalog = Catalog(providers)
     val feed = FeedRepository(providers, catalog, settings, region)
     val favorites = FavoritesStore(context, json, scope)
-    val updater = AppUpdater(context, http, json)
+    val updater = AppUpdater(context, http)
     val queue = QueueState()
     val audioEffects = AudioEffects(settings, scope)
 

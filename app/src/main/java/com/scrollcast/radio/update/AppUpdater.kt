@@ -10,10 +10,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -25,7 +21,6 @@ data class ReleaseNotes(val version: String, val notes: String)
 data class UpdateInfo(
     val version: String,
     val apkUrl: String,
-    val apkSize: Long,
     /** Changes in every version newer than the installed one, newest first. */
     val changes: List<ReleaseNotes>,
 )
@@ -50,7 +45,7 @@ sealed interface UpdateState {
 class AppUpdater(
     private val context: Context,
     private val http: OkHttpClient,
-    private val json: Json,
+    private val releases: Releases = Releases(http, BuildConfig.UPDATE_REPO),
 ) {
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
@@ -58,52 +53,19 @@ class AppUpdater(
     /** Debug builds have their own package and are updated from the computer, not GitHub. */
     val isEnabled: Boolean get() = !BuildConfig.DEBUG
 
-    @Serializable
-    private data class Release(
-        @SerialName("tag_name") val tag: String = "",
-        val body: String? = null,
-        val draft: Boolean = false,
-        val prerelease: Boolean = false,
-        val assets: List<Asset> = emptyList(),
-    )
-
-    @Serializable
-    private data class Asset(
-        val name: String = "",
-        val size: Long = 0,
-        @SerialName("browser_download_url") val url: String = "",
-    )
-
     suspend fun check() {
         val current = _state.value
         if (current is UpdateState.Checking || current is UpdateState.Downloading || current is UpdateState.Installing) return
         _state.value = UpdateState.Checking
         _state.value = try {
-            val releases = withContext(Dispatchers.IO) {
-                val request = Request.Builder()
-                    .url("https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases?per_page=30")
-                    .header("Accept", "application/vnd.github+json")
-                    .build()
-                http.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) throw IOException("GitHub returned ${response.code}")
-                    json.decodeFromString(ListSerializer(Release.serializer()), response.body.string())
-                }
-            }
-            val newer = releases
-                .filter { !it.draft && !it.prerelease }
-                .map { it.tag.removePrefix("v") to it }
-                .filter { (version, _) -> Versions.isNewer(version, BuildConfig.VERSION_NAME) }
-                .sortedWith { a, b -> if (Versions.isNewer(a.first, b.first)) -1 else if (Versions.isNewer(b.first, a.first)) 1 else 0 }
-            val (version, latest) = newer.firstOrNull { (_, r) -> r.assets.any { it.name.endsWith(".apk") } }
-                ?: return run { _state.value = UpdateState.UpToDate }
-            val apk = latest.assets.first { it.name.endsWith(".apk") }
-            val changes = newer
-                .filter { (v, _) -> !Versions.isNewer(v, version) }
-                .map { (v, r) -> ReleaseNotes(v, r.body.orEmpty().trim()) }
-            UpdateState.Available(UpdateInfo(version, apk.url, apk.size, changes))
+            val info = withContext(Dispatchers.IO) { releases.newerThan(BuildConfig.VERSION_NAME) }
+            if (info == null) UpdateState.UpToDate else UpdateState.Available(info)
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            UpdateState.Failed("Couldn't check for updates. Check your connection.")
+            UpdateState.Failed(
+                if (e is UnexpectedAnswer) "GitHub couldn't be asked for updates right now. Try again later."
+                else "Couldn't check for updates. Check your connection.",
+            )
         }
     }
 
@@ -125,7 +87,7 @@ class AppUpdater(
                     val request = Request.Builder().url(info.apkUrl).build()
                     http.newCall(request).execute().use { response ->
                         if (!response.isSuccessful) throw IOException("Download failed (${response.code})")
-                        val total = response.body.contentLength().takeIf { it > 0 } ?: info.apkSize
+                        val total = response.body.contentLength()
                         session.openWrite("base.apk", 0, total).use { out ->
                             response.body.byteStream().use { input ->
                                 val buffer = ByteArray(64 * 1024)
